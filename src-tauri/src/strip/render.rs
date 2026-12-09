@@ -1713,7 +1713,9 @@ fn decimal_separator() -> char {
 pub fn preview_png(modules: &[ModuleId], look: Look, store: &Store, light: bool, colors: (Rgba, Rgba), scale: f32) -> Option<String> {
     use base64::Engine;
     let devices: Vec<String> = peripherals::on_taskbar(&store.snapshot.peripherals).map(|p| p.short_name()).collect();
-    let (slots, width) = layout(modules, &devices, look, scale);
+    // As on the taskbar: the devices item is one item per picked, connected device.
+    let modules: Vec<ModuleId> = modules.iter().flat_map(|&m| std::iter::repeat_n(m, if m == ModuleId::Devices { devices.len() } else { 1 })).collect();
+    let (slots, width) = layout(&modules, &devices, look, scale);
     let frame = Frame {
         slots,
         width,
@@ -1839,7 +1841,7 @@ mod tests {
         }
         shots("inside", Look { label: Label::Inside, ..Look::default() });
         let mine = [ModuleId::Cpu, ModuleId::Gpu, ModuleId::Npu, ModuleId::Mem, ModuleId::Disk, ModuleId::Net, ModuleId::Latency, ModuleId::Temp, ModuleId::Fans];
-        let devs = [ModuleId::Devices, ModuleId::Devices, ModuleId::Devices];
+        let devs = [ModuleId::Devices];
         for (name, look) in [
             ("devices-bottom", Look { label: Label::Bottom, ..Look::default() }),
             ("devices-top", Look::default()),
@@ -1871,7 +1873,7 @@ mod tests {
             idle.history.record(&snap);
         }
         idle.snapshot = snap;
-        let right = [ModuleId::Temp, ModuleId::Fans, ModuleId::Power, ModuleId::Devices, ModuleId::Devices];
+        let right = [ModuleId::Temp, ModuleId::Fans, ModuleId::Power, ModuleId::Devices];
         save("mine-inside-right-dark.png", preview_png(&right, Look { label: Label::Inside, ..Look::default() }, &idle, false, colors, 2.0));
         save("mine-inside-idle-dark.png", preview_png(&mine, Look { label: Label::Inside, ..Look::default() }, &idle, false, colors, 2.0));
         for (tag, t) in [(Tag::Icon, "icon"), (Tag::Label, "label"), (Tag::Graphic, "graphic")] {
