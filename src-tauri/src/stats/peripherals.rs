@@ -1016,6 +1016,12 @@ impl Peripherals {
             if p.connected {
                 p.seen = now;
             }
+            // A device whose unit id did not come back this time is named instead
+            // (`logitech_device`): it is the one already known by that name.
+            if named(&p)
+                && let Some(o) = self.list.iter().find(|o| o.via == Via::Logitech && o.name == p.name && o.id != p.id) {
+                    p.id = o.id.clone();
+                }
             match self.list.iter_mut().find(|o| o.id == p.id) {
                 Some(o) => {
                     // A disconnected Bluetooth device still reports its last level; keep
@@ -1028,12 +1034,16 @@ impl Peripherals {
                 None => self.list.push(p),
             }
         }
-        // A device first seen over Bluetooth alone (its other source was asleep) and read
-        // the better way since: the Bluetooth entry would stay behind as a disconnected twin.
+        // A device first seen over Bluetooth alone (its other source was asleep), or by
+        // name alone, and read the better way since: the old entry would stay behind as a
+        // disconnected twin. A reading with neither id nor name ("lg:") is anybody's: dropped.
         let better: Vec<(String, String)> = self.list.iter().filter(|p| p.connected && p.via != Via::Bluetooth).map(|p| (p.name.to_ascii_lowercase(), p.id.clone())).collect();
         let moved = &mut self.moved;
         self.list.retain(|p| {
-            let twin = (!p.connected && p.via == Via::Bluetooth).then(|| better.iter().find(|(name, _)| *name == p.name.to_ascii_lowercase())).flatten();
+            if p.id == "lg:" {
+                return false;
+            }
+            let twin = (!p.connected && (p.via == Via::Bluetooth || named(p))).then(|| better.iter().find(|(name, _)| *name == p.name.to_ascii_lowercase())).flatten();
             if let Some((_, id)) = twin {
                 moved.push((p.id.clone(), id.clone()));
             }
@@ -1052,6 +1062,11 @@ impl Peripherals {
                     }
                 }
     }
+}
+
+/// A Logitech entry identified by its name, for want of its unit id.
+fn named(p: &Peripheral) -> bool {
+    p.via == Via::Logitech && p.id == format!("lg:{}", p.name.to_lowercase())
 }
 
 /// The devices the taskbar shows right now, in order: picked and connected.
@@ -1222,5 +1237,20 @@ mod tests {
         assert_eq!((ps.list()[0].percent, ps.list()[0].seen), (40, seen));
         ps.update(vec![Peripheral { connected: false, percent: 35, ..p }]);
         assert_eq!((ps.list()[0].percent, ps.list()[0].seen), (35, seen));
+    }
+
+    #[test]
+    fn a_logitech_device_keeps_its_id_when_its_unit_id_does_not_come() {
+        let lg = |id: &str, name: &str, connected| Peripheral { id: id.into(), name: name.into(), via: Via::Logitech, percent: 70, connected, ..Default::default() };
+        let mut ps = Peripherals::load(None);
+        // What older builds left: an entry named for want of its unit id, and one with neither.
+        ps.update(vec![lg("lg:mx keys", "MX Keys", true), lg("lg:", "Logitech", true)]);
+        ps.update(vec![lg("lg:1a2b3c4d", "MX Keys", true)]);
+        let ids = |ps: &Peripherals| ps.list().iter().map(|p| (p.id.clone(), p.connected)).collect::<Vec<_>>();
+        assert_eq!(ids(&ps), vec![("lg:1a2b3c4d".to_string(), true)]);
+        assert_eq!(ps.take_moved(), vec![("lg:mx keys".to_string(), "lg:1a2b3c4d".to_string())]);
+        // The unit id fails this time: still the same device, still connected.
+        ps.update(vec![lg("lg:mx keys", "MX Keys", true)]);
+        assert_eq!(ids(&ps), vec![("lg:1a2b3c4d".to_string(), true)]);
     }
 }
